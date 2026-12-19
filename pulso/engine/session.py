@@ -29,7 +29,7 @@ def new_state(cands: list[Candidate], params: SearchParams, global_w: dict | Non
         "done": False,
     }
     if cands:
-        state["champion"] = choose_champion(cands, w0).id
+        state["champion"] = choose_champion(cands, w0, params.seed).id
     _advance(state, cands)
     return state
 
@@ -78,7 +78,7 @@ def undo(state: dict, cands: list[Candidate]) -> dict:
     idx = _by_id(cands)
     state["weights"] = dict(state["initial_weights"])
     state["rounds"] = []
-    state["champion"] = choose_champion(cands, state["weights"]).id
+    state["champion"] = choose_champion(cands, state["weights"], state["params"].get("seed")).id
     for r in rounds:
         state["rounds"].append(r)
         if r["outcome"] in ("champion", "challenger"):

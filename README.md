@@ -12,6 +12,12 @@ En lugar de una lista infinita de resultados, Pulso te enseña dos opciones: la 
 | Hogar | Aspiradores, cafeteras, freidoras de aire y lavadoras |
 | Moda | Zapatillas y chaquetas, con selector de talla, aviso de cómo talla cada modelo y días de devolución |
 
+La app tiene tres secciones:
+
+- **Pulso**: eliges categoría, presupuesto y prioridades, y comparas cara a cara hasta encontrar al ganador.
+- **Buscar**: un buscador de productos que entiende lenguaje natural. Cada resultado abre una ficha completa.
+- **Ofertas**: chollos reales y un catálogo de cupones vigentes con su fiabilidad.
+
 Escribe lo que buscas con tus palabras ("una cafetera con espumador", "tele OLED para jugar") y Pulso detecta la categoría y da prioridad a los productos que encajan con tu texto.
 
 Cada tarjeta muestra la imagen del producto, el precio final con el mejor cupón fiable, las estrellas, una ventaja y un inconveniente, un mini gráfico del precio de los últimos seis meses y los cupones en cápsulas (al tocar una se copia el código). El ganador incluye el gráfico grande del historial, tres ventajas y dos inconvenientes.
@@ -45,6 +51,24 @@ docker build -t pulso .
 docker run -p 8000:8000 pulso
 ```
 
+## El buscador
+
+Está en `pulso/search/`. Ante una búsqueda como «auriculres sonda con cancelación de ruido menos de 200 €»:
+
+1. **Extrae filtros en lenguaje natural**: precio máximo y mínimo, pulgadas, GB, talla y estado (nuevo o reacondicionado).
+2. **Normaliza el español**: sin tildes, sin palabras vacías, con sinónimos (tele → televisor, cascos → auricular, plumas → plumífero) y raíces (auriculares → auricular).
+3. **Corrige erratas** con trigramas y distancia de edición, y muestra «¿Quisiste decir…?».
+4. **Entiende adjetivos** como preferencias sobre especificaciones: *silenciosa* premia menos decibelios, *ligero* menos peso, *para el frío* más abrigo, *grande* más pulgadas o capacidad.
+5. **Ordena con BM25 por campos** (nombre, marca, categoría y etiquetas derivadas de la ficha técnica: anc, oled, 4k, gps, impermeable, 256gb…) y combina la relevancia con la calidad, el chollo real y la confianza en la tienda.
+6. Si pides un rasgo concreto, **solo muestra productos que lo tienen**: buscar «cancelación de ruido» no devuelve auriculares sin ella.
+
+## Ofertas, cupones y ficha de producto
+
+- **Chollos reales**: el descuento se mide frente al precio habitual del producto (mediana de 90 días), no frente al precio tachado de la tienda.
+- **Detector de descuentos engañosos**: si una tienda anuncia −36 % con un precio tachado inflado y el producto cuesta lo de siempre, Pulso lo avisa.
+- **Fiabilidad bayesiana de cupones**: cada cupón parte de su tasa de éxito conocida y la comunidad la corrige con «Me funcionó / No funcionó». Si varios fallan seguidos, su fiabilidad cae enseguida. Se muestra en lenguaje claro: «Funciona 8 de cada 10 veces».
+- **Ficha de producto**: mejor precio final con cupón, veredicto, gráfico de seis meses, comparativa de todas las tiendas verificadas (precio, envío, plazo de entrega, días de devolución, cupón y precio tachado), ventajas e inconvenientes, cupones aplicables, ficha técnica, alternativas con el porqué y un botón para **echar un pulso con ese producto** como campeón.
+
 ## Cómo decide el motor
 
 Todo está en `pulso/engine/`. Cada pieza es pequeña y tiene sus tests.
@@ -76,7 +100,13 @@ Cada elección actualiza dos juegos de pesos: los de tu sesión y los de la comu
 |---|---|---|
 | `GET` | `/api/categories` | Secciones, categorías, prioridades, presupuestos sugeridos y tallas |
 | `GET` | `/api/detect?q=` | Detecta la categoría a partir de un texto libre |
-| `POST` | `/api/sessions` | Empieza un pulso: `{category, query, budget, priorities, include_refurbished, include_previous, size}` |
+| `GET` | `/api/search?q=&category=` | Buscador: resultados, filtros detectados, categoría y «¿quisiste decir…?» |
+| `GET` | `/api/suggest?q=` | Sugerencias mientras se escribe |
+| `GET` | `/api/products/{id}` | Ficha completa con comparativa de tiendas, cupones y alternativas |
+| `GET` | `/api/deals?group=&category=&max_price=` | Chollos reales ordenados |
+| `GET` | `/api/coupons?store=&category=` | Cupones vigentes con condiciones y fiabilidad |
+| `POST` | `/api/coupons/{id}/report` | `{"worked": true \| false}`: la comunidad confirma si funciona |
+| `POST` | `/api/sessions` | Empieza un pulso: `{category, query, budget, priorities, include_refurbished, include_previous, size, seed}` (`seed`: producto que empieza de campeón) |
 | `GET` | `/api/sessions/{id}` | Estado del pulso (sirve para compartirlo) |
 | `POST` | `/api/sessions/{id}/pick` | Elige: `{"outcome": "champion" \| "challenger" \| "skip"}` |
 | `POST` | `/api/sessions/{id}/undo` | Deshace la última elección |
@@ -109,7 +139,9 @@ pulso/
   db.py             SQLite: sesiones, pesos de la comunidad, clics y alertas
   images.py         Ilustraciones SVG de producto
   models.py         Modelos de dominio
-  engine/           El motor (ver tabla)
+  engine/           El motor (ver tabla), fiabilidad de cupones incluida
+  search/           Buscador: texto en español, índice BM25, filtros y erratas
+  services/         Ofertas por tienda, chollos, catálogo de cupones y alternativas
   sources/          Fuentes de datos: demo y feeds CSV
 web/                Interfaz web (HTML, CSS y JS sin dependencias)
 tests/              Tests del motor y de la API

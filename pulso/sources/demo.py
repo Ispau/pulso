@@ -176,6 +176,10 @@ FASHION = {
     "cumbre-down-25": (("S", "M", "L"), "true"),
 }
 
+# Productos cuyo "precio tachado" está inflado en una tienda concreta (para detectar descuentos falsos).
+MISLEADING = {"volt-mini75": "tienda-b", "tosta-caps-milk": "tienda-c", "norte-parka": "tienda-d",
+              "volt-m7": "tienda-a", "lumen-watch5": "tienda-b", "sonda-q5": "tienda-c"}
+
 STORE_SPREAD = {"tienda-a": 1.00, "tienda-b": 1.03, "tienda-c": 0.99, "tienda-d": 1.02}
 
 
@@ -228,7 +232,10 @@ class DemoSource(Source):
                 hist, cur = _history(f"{pid}:{sid}", b, scen, t)
                 ship = 0.0 if cur >= 50 else 3.99
                 oid = f"{pid}@{sid}"
-                repo.add_offer(Offer(oid, pid, sid, cur, ship, f"https://{sid}.example/p/{pid}", True, hist))
+                # Precio tachado: normalmente el PVP; en algunas tiendas, inflado para aparentar más descuento.
+                inflate = 1.65 if (pid in MISLEADING and sid == MISLEADING[pid]) else 1.18
+                repo.add_offer(Offer(oid, pid, sid, cur, ship, f"https://{sid}.example/p/{pid}", True, hist,
+                                     round(b * inflate, -1) - 0.01))
             # Oferta "trampa" de tienda sin verificar, siempre más barata.
             hist, cur = _history(f"{pid}:chollos", base * 0.8, "normal", t)
             repo.add_offer(Offer(f"{pid}@chollos-ya", pid, "chollos-ya", cur, 0.0,

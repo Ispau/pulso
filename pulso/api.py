@@ -15,10 +15,15 @@ from . import db as dbmod
 from .engine import preferences as pref
 from .engine import session as sess
 from .engine.core import Candidate, SearchParams, build_candidates
+from .engine import reliability
 from .engine.quality import bayesian_stars
 from .engine.specs import CATEGORIES, GROUPS, detect_category
 from .images import product_svg
-from .models import Store
+from .models import Coupon, Product, Store
+from .search.index import SearchIndex
+from .services import deals as dealsvc
+from .services.catalog import OfferView, offer_views
+from .engine.proscons import pros_and_cons
 from .sources.base import Repository
 from .sources.demo import DemoSource
 from .sources.feed_csv import CsvFeedSource
@@ -34,6 +39,11 @@ class StartRequest(BaseModel):
     include_refurbished: bool = True
     include_previous: bool = True
     size: str | None = None
+    seed: str | None = None
+
+
+class CouponReport(BaseModel):
+    worked: bool
 
 
 class PickRequest(BaseModel):
@@ -73,7 +83,7 @@ def load_repository(today: date) -> Repository:
 
 def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
                today: date | None = None) -> FastAPI:
-    app = FastAPI(title="Pulso", version="0.1.0", description="Motor de decisión de compra por comparación cara a cara.")
+    app = FastAPI(title="Pulso", version="0.2.0", description="Motor de decisión de compra por comparación cara a cara.")
     app.state.today = today
     app.state.repo = repo
     app.state.db = store or dbmod.Store()
@@ -86,8 +96,53 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
             app.state.repo = load_repository(day())
         return app.state.repo
 
+    def live_coupons() -> list[Coupon]:
+        """Cupones con la fiabilidad corregida por los reportes de la comunidad."""
+        return reliability.effective(repository().coupons, app.state.db.coupon_stats(day()))
+
+    def search_index() -> SearchIndex:
+        r = repository()
+        if getattr(app.state, "index_for", None) is not r:
+            app.state.index, app.state.index_for = SearchIndex(r), r
+        return app.state.index
+
     def candidates(state: dict) -> list[Candidate]:
-        return build_candidates(repository(), SearchParams(**state["params"]), day())
+        return build_candidates(repository(), SearchParams(**state["params"]), day(), live_coupons())
+
+    def coupon_json(a) -> dict:
+        return {"id": a.coupon.id, "label": a.label, "code": a.coupon.code, "final": _euros(a.final),
+                "final_value": a.final, "saving": _euros(a.saving), "found": a.coupon.found_at.isoformat(),
+                "expires": a.coupon.expires.isoformat() if a.coupon.expires else None,
+                "min_spend": a.coupon.min_spend, "confidence": a.confidence,
+                "reliability": reliability.label(a.confidence)}
+
+    def insight_json(ins) -> dict:
+        return {"label": ins.label, "tone": ins.tone, "verdict": ins.verdict, "verdict_text": ins.verdict_text,
+                "minimum": _euros(ins.minimum), "median": _euros(ins.median), "days_tracked": ins.days_tracked,
+                "real_discount": ins.real_discount, "claimed_discount": ins.claimed_discount,
+                "misleading": ins.misleading, "warning": ins.warning}
+
+    def offer_json(v: OfferView) -> dict:
+        o = v.offer
+        return {"offer_id": o.id, "store": {"id": v.store.id, "name": v.store.name, "trust": v.store.trust,
+                                           "shipping_days": v.store.shipping_days, "return_days": v.store.return_days},
+                "price": _euros(o.price), "shipping": _euros(o.shipping) if o.shipping else "Gratis",
+                "list_price": _euros(o.list_price) if o.list_price else None,
+                "base": _euros(v.base_total), "base_value": v.base_total,
+                "final": _euros(v.final), "final_value": v.final,
+                "best_coupon": coupon_json(v.best_coupon) if v.best_coupon else None,
+                "coupons": [coupon_json(a) for a in v.coupons], "insight": insight_json(v.insight),
+                "history": _sample(o.history, o.shipping),
+                "buy_url": f"/go/{o.id}", "product_url": f"/go/{o.id}?dest=product"}
+
+    def summary_json(p: Product, v: OfferView) -> dict:
+        return {"id": p.id, "name": p.name, "brand": p.brand, "category": p.category,
+                "category_label": CATEGORIES[p.category]["label"], "condition": p.condition,
+                "image": p.image_url or f"/api/images/{p.id}.svg",
+                "rating": {"stars": round(p.rating, 1), "reviews": p.reviews},
+                "store": v.store.name, "final": _euros(v.final), "final_value": v.final,
+                "base": _euros(v.base_total), "coupons": len(v.coupons),
+                "insight": insight_json(v.insight), "sizes": list(p.sizes)}
 
     def card(c: Candidate, role: str, peers: int) -> dict:
         p, o = c.product, c.offer
@@ -103,12 +158,9 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
             "final": _euros(c.final), "final_value": c.final, "saving": _euros(c.base_total - c.final),
             "saving_value": round(c.base_total - c.final, 2),
             "rating": {"stars": round(p.rating, 1), "bayes": bayesian_stars(p.rating, p.reviews), "reviews": p.reviews},
-            "price_insight": {"label": c.insight.label, "tone": c.insight.tone, "verdict": c.insight.verdict,
-                              "verdict_text": c.insight.verdict_text, "minimum": _euros(c.insight.minimum),
-                              "median": _euros(c.insight.median), "days_tracked": c.insight.days_tracked},
+            "price_insight": insight_json(c.insight),
             "pros": c.pros, "cons": c.cons,
-            "coupons": [{"label": a.label, "code": a.coupon.code, "final": _euros(a.final), "saving": _euros(a.saving),
-                         "found": a.coupon.found_at.isoformat(), "confidence": a.confidence} for a in c.coupons],
+            "coupons": [coupon_json(a) for a in c.coupons],
             "buy_url": f"/go/{o.id}", "product_url": f"/go/{o.id}?dest=product",
             "competitors": peers,
         }
@@ -159,9 +211,12 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
     def start(req: StartRequest):
         if req.category not in CATEGORIES:
             raise HTTPException(400, "Categoría desconocida")
+        if req.seed and (req.seed not in repository().products
+                         or repository().products[req.seed].category != req.category):
+            raise HTTPException(400, "El producto elegido no pertenece a esa categoría")
         params = SearchParams(req.category, req.query, req.budget, req.priorities,
-                              req.include_refurbished, req.include_previous, req.size)
-        cands = build_candidates(repository(), params, day())
+                              req.include_refurbished, req.include_previous, req.size, req.seed)
+        cands = build_candidates(repository(), params, day(), live_coupons())
         state = sess.new_state(cands, params, app.state.db.global_weights(req.category))
         sid = app.state.db.create_session(state)
         return view(sid, state)
@@ -198,6 +253,87 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
     def weights(sid: str):
         """Lo que el motor ha aprendido de esta persona (transparencia)."""
         return _load(sid)["weights"]
+
+    # --- Buscador -----------------------------------------------------------
+    @app.get("/api/search")
+    def search(q: str = "", category: str | None = None, limit: int = 30):
+        if category and category not in CATEGORIES:
+            raise HTTPException(400, "Categoría desconocida")
+        res = search_index().search(q, day(), live_coupons(), category, max(1, min(limit, 60)))
+        return {"query": q, "category": res.category,
+                "category_label": CATEGORIES[res.category]["label"] if res.category else None,
+                "did_you_mean": res.did_you_mean, "filters": res.query.filters, "total": res.total,
+                "results": [summary_json(h.product, h.offer) | {"score": h.score, "matched": h.matched}
+                            for h in res.hits]}
+
+    @app.get("/api/suggest")
+    def suggest(q: str = ""):
+        return search_index().suggest(q)
+
+    # --- Ficha de producto ------------------------------------------------------
+    @app.get("/api/products/{product_id}")
+    def product(product_id: str):
+        r = repository()
+        p = r.products.get(product_id)
+        if not p:
+            raise HTTPException(404, "Producto no encontrado")
+        coupons = live_coupons()
+        views, hidden = offer_views(r, p, day(), coupons)
+        if not views:
+            raise HTTPException(404, "Este producto no está disponible en tiendas verificadas")
+        best = views[0]
+        peers = [x for x in r.products.values() if x.category == p.category]
+        peer_finals = []
+        for x in peers:
+            vv, _ = offer_views(r, x, day(), coupons)
+            if vv:
+                peer_finals.append(vv[0].final)
+        pros, cons = pros_and_cons(p, peers, best.final, peer_finals, best.store.return_days)
+        cheapest_list = max((v.base_total for v in views), default=best.base_total)
+        return {
+            **summary_json(p, best), "year": p.model_year, "fit": p.fit,
+            "specs": {k: v for k, v in p.specs.items()},
+            "spec_labels": [{"key": m.key, "label": m.pro.split(":")[0].replace("{v}", "").strip()}
+                            for m in CATEGORIES[p.category]["specs"]],
+            "pros": pros, "cons": cons, "offers": [offer_json(v) for v in views],
+            "hidden_offers": hidden, "best": offer_json(best),
+            "spread": _euros(cheapest_list - best.final),
+            "alternatives": [summary_json(a, v) | {"why": why}
+                             for a, v, why in dealsvc.alternatives(r, p, day(), coupons)],
+        }
+
+    # --- Ofertas y cupones --------------------------------------------------------
+    @app.get("/api/deals")
+    def deals(group: str | None = None, category: str | None = None, max_price: float | None = None,
+              limit: int = 30):
+        items = dealsvc.deals(repository(), day(), live_coupons(), group, category, max_price, max(1, min(limit, 60)))
+        return [summary_json(d.product, d.offer) | {"real_discount": d.real_discount, "badges": d.badges,
+                                                     "usual": _euros(d.offer.insight.median + d.offer.offer.shipping)}
+                for d in items]
+
+    @app.get("/api/coupons")
+    def coupons(store: str | None = None, category: str | None = None):
+        out = []
+        for e in dealsvc.coupon_catalog(repository(), day(), live_coupons(), store, category):
+            c = e.coupon
+            label = {"percent": f"-{c.value:g} %", "fixed": f"-{c.value:g} €", "shipping": "Envío gratis"}[c.kind]
+            out.append({"id": c.id, "code": c.code, "label": label, "store": e.store_name, "store_id": c.store_id,
+                        "applies_to": e.applies_to, "conditions": e.conditions, "expires_in": e.expires_in,
+                        "found": c.found_at.isoformat(), "last_verified": c.last_verified.isoformat(),
+                        "confidence": e.confidence, "reliability": e.reliability, "products": e.products,
+                        "best_example": {"name": e.best_example[0], "id": e.best_example[1],
+                                         "saving": _euros(e.best_example[2])} if e.best_example else None})
+        return out
+
+    @app.post("/api/coupons/{coupon_id}/report")
+    def report_coupon(coupon_id: str, req: CouponReport):
+        if coupon_id not in {c.id for c in repository().coupons}:
+            raise HTTPException(404, "Cupón no encontrado")
+        app.state.db.report_coupon(coupon_id, req.worked)
+        c = next(c for c in live_coupons() if c.id == coupon_id)
+        from .engine.coupons import confidence
+        conf = confidence(c, day())
+        return {"confidence": conf, "reliability": reliability.label(conf)}
 
     @app.post("/api/alerts")
     def alert(req: AlertRequest):

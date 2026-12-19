@@ -29,6 +29,10 @@ class PriceInsight:
     tone: str               # good | flat | warn
     verdict: str            # buy_now | fair | wait
     verdict_text: str
+    real_discount: float = 0.0       # frente a su precio habitual (mediana de 90 días)
+    claimed_discount: float = 0.0    # el que anuncia la tienda con el precio tachado
+    misleading: bool = False         # el descuento anunciado es mucho mayor que el real
+    warning: str | None = None
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -73,7 +77,27 @@ def next_sale_event(today: date, horizon_days: int = 45) -> tuple[str, int] | No
     return best
 
 
-def analyse(history: list[PricePoint], current: float, today: date) -> PriceInsight:
+def _usual_price(history: list[PricePoint], today: date, days: int = 90) -> float | None:
+    recent = [p.price for p in history if 0 < (today - p.day).days <= days]
+    return median(recent) if len(recent) >= 7 else None
+
+
+def discount_truth(history: list[PricePoint], current: float, list_price: float | None,
+                   today: date) -> tuple[float, float, bool, str | None]:
+    """Compara el descuento anunciado (precio tachado) con el real (frente al precio habitual)."""
+    usual = _usual_price(history, today)
+    real = max(0.0, 1 - current / usual) if usual else 0.0
+    claimed = max(0.0, 1 - current / list_price) if list_price and list_price > current else 0.0
+    misleading = claimed >= 0.25 and claimed - real >= 0.2
+    warning = None
+    if misleading:
+        truth = "en realidad cuesta lo de siempre" if real < 0.01 else f"frente a su precio habitual baja solo un {real:.0%}"
+        warning = f"Descuento engañoso: anuncian −{claimed:.0%}, pero {truth}".replace("%", " %")
+    return round(real, 3), round(claimed, 3), misleading, warning
+
+
+def analyse(history: list[PricePoint], current: float, today: date,
+            list_price: float | None = None) -> PriceInsight:
     prices = [p.price for p in history] or [current]
     lo, med, p25 = min(prices + [current]), median(prices), _percentile(prices, 0.25)
     hi = max(prices + [current])
@@ -105,8 +129,10 @@ def analyse(history: list[PricePoint], current: float, today: date) -> PriceInsi
     else:
         verdict, text = "fair", "Precio justo"
 
+    real, claimed, misleading, warning = discount_truth(history, current, list_price, today)
     return PriceInsight(
         current=current, minimum=lo, median=med, p25=p25, days_tracked=len(history),
         trend=round(trend, 4), deal_score=round(deal, 3), label=label, tone=tone,
-        verdict=verdict, verdict_text=text,
+        verdict=verdict, verdict_text=text, real_discount=real, claimed_discount=claimed,
+        misleading=misleading, warning=warning,
     )

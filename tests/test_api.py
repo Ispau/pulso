@@ -69,3 +69,29 @@ def test_categories_detect_and_history(client):
     assert s["champion"]["history"] and "M" in s["champion"]["sizes"]
     assert s["params"]["size"] == "M"
     assert client.get("/manifest.webmanifest").status_code == 200
+
+
+def test_search_product_deals_coupons_endpoints(client):
+    r = client.get("/api/search", params={"q": "cascos con cancelación de ruido menos de 150 €"}).json()
+    assert r["category"] == "auriculares" and r["filters"][0]["key"] == "max_price"
+    assert all(x["final_value"] <= 150 for x in r["results"])
+    pid = r["results"][0]["id"]
+    p = client.get(f"/api/products/{pid}").json()
+    assert p["offers"] and p["hidden_offers"] == 1 and p["alternatives"] and p["pros"]
+    assert client.get("/api/products/nada").status_code == 404
+    d = client.get("/api/deals", params={"group": "hogar"}).json()
+    assert d and all(x["category"] in ("aspiradores", "cafeteras", "freidoras", "lavadoras") for x in d)
+    cs = client.get("/api/coupons").json()
+    assert cs and all(c["reliability"].startswith("Funciona") for c in cs)
+    before = next(c for c in cs if c["id"] == "a-20")["confidence"]
+    for _ in range(6):
+        after = client.post("/api/coupons/a-20/report", json={"worked": False}).json()["confidence"]
+    assert after < before
+    assert client.get("/api/suggest", params={"q": "caf"}).json()
+
+
+def test_pulse_from_a_chosen_product(client):
+    s = client.post("/api/sessions", json={"category": "televisores", "budget": 300, "seed": "lumen-oled55"}).json()
+    assert s["champion"]["product_id"] == "lumen-oled55"      # entra aunque supere el presupuesto
+    bad = client.post("/api/sessions", json={"category": "moviles", "budget": 300, "seed": "lumen-oled55"})
+    assert bad.status_code == 400

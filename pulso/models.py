@@ -57,6 +57,7 @@ class Offer:
     url: str                # enlace a la ficha en la tienda (o enlace de afiliado)
     in_stock: bool = True
     history: list[PricePoint] = field(default_factory=list)
+    list_price: float | None = None   # "precio tachado" que anuncia la tienda
 
 
 @dataclass(frozen=True)

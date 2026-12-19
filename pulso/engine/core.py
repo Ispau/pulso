@@ -5,16 +5,15 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
-from ..models import Offer, Product, Store
+from ..models import Coupon, Offer, Product, Store
 from ..sources.base import Repository
 from . import coupons as coup
 from . import preferences as pref
 from . import quality
-from .pricing import PriceInsight, analyse
+from .pricing import PriceInsight
 from .proscons import pros_and_cons
 from .specs import CATEGORIES
 
-MIN_COUPON_CONFIDENCE_FOR_PRICE = 0.6   # solo cuenta para el precio final si es fiable
 
 
 @dataclass
@@ -45,6 +44,7 @@ class SearchParams:
     include_refurbished: bool = True
     include_previous: bool = True
     size: str | None = None
+    seed: str | None = None      # producto elegido por el usuario: entra seguro y empieza de campeón
 
 
 def _norm(text: str) -> str:
@@ -69,24 +69,6 @@ def _match(product: Product, tokens: list[str]) -> float:
     return sum(1 for t in tokens if t in hay) / len(tokens)
 
 
-def _best_offer(repo: Repository, product: Product, today: date):
-    """La oferta más barata *en tienda verificada*, con su mejor cupón fiable."""
-    best = None
-    for o in repo.offers_for(product.id):
-        store = repo.stores.get(o.store_id)
-        if not store or not store.verified or not o.in_stock:
-            continue
-        applied = coup.best_coupons(repo.coupons, store.id, product.category, o.price, o.shipping, today)
-        reliable = [a for a in applied if a.confidence >= MIN_COUPON_CONFIDENCE_FOR_PRICE]
-        base_total = round(o.price + o.shipping, 2)
-        final = min([base_total] + [a.final for a in reliable])
-        # Desempate por confianza en la tienda: 1 € de diferencia no compensa una tienda peor.
-        score = final - store.trust * 5
-        if best is None or score < best[0]:
-            best = (score, o, store, applied, base_total, final)
-    return best
-
-
 def _rank01(values: list[float], v: float, higher_is_better: bool = True) -> float:
     lo, hi = min(values), max(values)
     if hi == lo:
@@ -95,7 +77,9 @@ def _rank01(values: list[float], v: float, higher_is_better: bool = True) -> flo
     return r if higher_is_better else 1 - r
 
 
-def build_candidates(repo: Repository, params: SearchParams, today: date) -> list[Candidate]:
+def build_candidates(repo: Repository, params: SearchParams, today: date,
+                     coupons: list[Coupon] | None = None) -> list[Candidate]:
+    from ..services.catalog import best_offer   # import diferido: evita el ciclo core ↔ servicios
     cat = params.category
     products = [p for p in repo.products.values() if p.category == cat]
     if not params.include_refurbished:
@@ -110,18 +94,19 @@ def build_candidates(repo: Repository, params: SearchParams, today: date) -> lis
     if params.size and CATEGORIES[cat].get("sizes"):
         products = [p for p in products if params.size in p.sizes]
 
+    if params.seed and params.seed in repo.products and params.seed not in {p.id for p in products}:
+        seed = repo.products[params.seed]
+        if seed.category == cat:
+            products.append(seed)
+
     tokens = query_tokens(params.query, cat)
 
     cands: list[Candidate] = []
     for p in products:
-        best = _best_offer(repo, p, today)
-        if not best:
+        v = best_offer(repo, p, today, coupons)
+        if not v or (v.final > params.budget and p.id != params.seed):
             continue
-        _, o, store, applied, base_total, final = best
-        if final > params.budget:
-            continue
-        insight = analyse(o.history, o.price, today)
-        cands.append(Candidate(p, o, store, insight, applied, base_total, final))
+        cands.append(Candidate(p, v.offer, v.store, v.insight, v.coupons, v.base_total, v.final))
     if not cands:
         return []
 
@@ -184,7 +169,11 @@ def classify(challenger: Candidate, champion: Candidate) -> str:
     return "Rival directo"
 
 
-def choose_champion(cands: list[Candidate], weights: dict[str, float]) -> Candidate:
+def choose_champion(cands: list[Candidate], weights: dict[str, float], seed: str | None = None) -> Candidate:
+    if seed:
+        for c in cands:
+            if c.id == seed:
+                return c
     return max(cands, key=lambda c: pref.utility(weights, c.features))
 
 

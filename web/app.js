@@ -140,7 +140,7 @@ function renderSearch() {
   }));
   $app.querySelector("#refurb").addEventListener("change", (e) => (f.include_refurbished = e.target.checked));
   $app.querySelector("#prev").addEventListener("change", (e) => (f.include_previous = e.target.checked));
-  $app.querySelector("#go").addEventListener("click", start);
+  $app.querySelector("#go").addEventListener("click", () => start());
 }
 
 // Mientras escribe, adivinamos la categoría ("quiero una cafetera" → Cafeteras).
@@ -162,19 +162,20 @@ function detect() {
   }, 350);
 }
 
-async function start() {
+async function start(seed = null) {
   if (state.busy) return;
   state.busy = true;
   clearTimeout(detect.t);
   $app.innerHTML = `<div class="top"><div class="brand" style="color:var(--lime)">${PULSE}<span style="color:var(--ink)">Pulso</span></div></div>
     <p class="label">Buscando las mejores opciones…</p><div class="skeleton"></div><div class="skeleton"></div>`;
   try {
-    const s = await api("/api/sessions", state.form);
-    show(s);
-    history.pushState(null, "", `#/s/${s.id}`);
+    const s = await api("/api/sessions", { ...state.form, seed });
+    state.session = s;
+    nav(`#/s/${s.id}`);
   } catch (e) { toast(e.message); renderSearch(); }
   state.busy = false;
 }
+
 
 // ---------- Tarjetas ----------
 function sparkline(hist, w = 120, h = 28, big = false) {
@@ -198,7 +199,7 @@ function historyChart(c) {
   const ps = c.history.map((x) => x.p);
   if (ps.length < 2) return "";
   const lo = Math.min(...ps), now = ps.at(-1);
-  return `<div class="history"><div class="row"><span class="label">Precio con envío · 6 meses</span>
+  return `<div class="history"><div class="row"><span class="label">Precio sin cupón · 6 meses</span>
       <span class="legend"><i style="background:var(--good)"></i>Mín. ${eur(lo)} <i style="background:var(--lime)"></i>Hoy ${eur(now)}</span></div>
     ${sparkline(c.history, 340, 80, true)}</div>`;
 }
@@ -208,12 +209,12 @@ function sizesLine(c) {
   const want = state.session?.params?.size;
   return `<span class="sizes-line">${want ? `Tu talla <b>${esc(want)}</b> disponible` : `Tallas ${esc(c.sizes[0])}–${esc(c.sizes.at(-1))}`} · Devolución ${c.store.return_days} días</span>`;
 }
-function stars(r) {
+function stars(r, compact = false) {
   const n = r.stars.toFixed(1).replace(".", ",");
   const w = Math.max(0, Math.min(100, (r.stars / 5) * 100));
   return `<div class="stars"><div class="starbar" role="img" aria-label="${n} de 5 estrellas">
       <span>${STAR("#3A3E49").repeat(5)}</span><span class="on" style="--w:${w}%">${STAR("var(--star)").repeat(5)}</span></div>
-    <span><b>${n}</b> (${r.reviews.toLocaleString("es-ES")} opiniones)</span></div>`;
+    <span><b>${n}</b> (${r.reviews.toLocaleString("es-ES")}${compact ? "" : " opiniones"})</span></div>`;
 }
 
 function prosCons(c, nPros = 1, nCons = 1) {
@@ -238,7 +239,7 @@ function card(c, isChamp) {
   return `<article class="card ${isChamp ? "champ" : ""}" aria-label="${isChamp ? "Opción recomendada" : "Opción alternativa"}: ${esc(c.name)}">
     <div class="card-main">
       ${role}
-      <div class="head"><img class="thumb" src="${esc(c.image)}" alt="${esc(c.name)}" loading="lazy"><h2 class="name">${esc(c.name)}</h2></div>
+      <div class="head"><img class="thumb" src="${esc(c.image)}" alt="${esc(c.name)}" loading="lazy"><h2 class="name"><a href="#/p/${esc(c.product_id)}" class="plain">${esc(c.name)}</a></h2></div>
       ${storeLine(c)}
       <div class="price-row"><span class="price">${esc(c.final)}</span><span class="note ${c.price_insight.tone}">${esc(c.price_insight.label)}</span></div>
       <div class="mini">${sparkline(c.history)}<span>6 meses</span></div>
@@ -352,21 +353,282 @@ async function act(path, body) {
   state.busy = false;
 }
 
-function goHome() {
-  history.pushState(null, "", "#/");
-  renderSearch();
+function goHome() { nav("#/"); }
+
+// ---------- Navegación ----------
+function nav(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
 }
 
+function tabbar(active) {
+  const items = [
+    ["pulso", "#/", "Pulso", "M2 12h4l3-7 4 14 3-7h6"],
+    ["buscar", "#/buscar", "Buscar", I.search],
+    ["ofertas", "#/ofertas", "Ofertas", "M20 12l-8 8-9-9V3h8zM7.5 7.5h.01"],
+  ];
+  return `<nav class="tabbar" aria-label="Secciones">${items.map(([id, href, label, d]) =>
+    `<a href="${href}" class="tabbar-item" ${id === active ? 'aria-current="page"' : ""}>${ICON(d, 22)}<span>${label}</span></a>`).join("")}</nav>`;
+}
+
+function withTabbar(active) {
+  document.getElementById("tabbar")?.remove();
+  const wrap = document.createElement("div");
+  wrap.id = "tabbar";
+  wrap.innerHTML = tabbar(active);
+  document.body.appendChild(wrap);
+}
+
+const SPEC_LABELS = {
+  battery_h: "Batería (horas)", weight_g: "Peso (g)", sound: "Sonido (nota /10)", anc: "Cancelación de ruido",
+  battery_mah: "Batería (mAh)", camera_score: "Cámara (nota /10)", storage_gb: "Almacenamiento (GB)", ram_gb: "RAM (GB)",
+  cpu_score: "Procesador (nota /10)", weight_kg: "Peso (kg)", panel_score: "Imagen (nota /10)", screen_in: "Pantalla (pulgadas)",
+  energy_kwh: "Consumo (kWh)", hdmi21: "HDMI 2.1", battery_days: "Batería (días)", sport_score: "Deporte (nota /10)", gps: "GPS",
+  image_score: "Imagen (nota /10)", video_4k: "Vídeo 4K", megapixels: "Megapíxeles", suction_pa: "Succión (Pa)",
+  battery_min: "Autonomía (min)", noise_db: "Ruido (dB)", mop: "Friega", coffee_score: "Café (nota /10)",
+  cost_cup: "Coste por taza (€)", heat_s: "Calentado (s)", milk: "Espumador de leche", capacity_l: "Capacidad (L)",
+  cook_score: "Cocinado (nota /10)", two_zones: "Dos cestas", capacity_kg: "Capacidad (kg)", rpm: "Centrifugado (rpm)",
+  comfort: "Comodidad (nota /10)", durability: "Durabilidad (nota /10)", waterproof: "Impermeable", warmth: "Abrigo (nota /10)",
+  packable: "Plegable",
+};
+const specValue = (v) => (v === true ? "Sí" : v === false ? "No" : String(v).replace(".", ","));
+
+function resultRow(r, extra = "") {
+  const ins = r.insight;
+  return `<a class="result" href="#/p/${esc(r.id)}">
+    <img class="thumb" src="${esc(r.image)}" alt="" loading="lazy">
+    <div class="result-main">
+      <span class="result-cat">${esc(r.category_label)}${r.condition === "refurbished" ? " · Reacondicionado" : ""}</span>
+      <h3 class="result-name">${esc(r.name)}</h3>
+      ${stars(r.rating, true)}
+      <div class="result-tags">
+        <span class="note ${ins.tone}">${esc(ins.label)}</span>
+        ${r.coupons ? `<span class="tag cup">${r.coupons} cupón${r.coupons > 1 ? "es" : ""}</span>` : ""}
+        ${ins.misleading ? `<span class="tag warn">Tachado inflado</span>` : ""}
+        ${extra}
+      </div>
+    </div>
+    <div class="result-price"><span class="price">${esc(r.final)}</span><span class="fine" style="text-align:right">${esc(r.store)}</span></div>
+  </a>`;
+}
+
+// ---------- Buscar ----------
+const EXAMPLES = ["cascos con cancelación de ruido menos de 150 €", "tele oled 55 pulgadas", "portátil ligero 16 GB",
+  "zapatillas impermeables talla 42", "cafetera con leche", "lavadora silenciosa"];
+
+async function renderFind(q = "") {
+  withTabbar("buscar");
+  $app.innerHTML = `<header class="page-head"><h1>Buscar</h1><p class="lead">Escribe como hablas: marca, rasgo, precio o talla.</p></header>
+    <form class="search-wrap" id="find" role="search">
+      <label class="search"><span style="color:var(--lime)">${ICON(I.search)}</span><span class="sr">Buscar productos</span>
+        <input id="fq" type="search" value="${esc(q)}" placeholder="Ej.: auriculares sonda menos de 200 €" autocomplete="off" enterkeyhint="search"></label>
+      <div class="suggest" id="sug" role="listbox" hidden></div>
+    </form>
+    <div id="results">${q ? `<div class="skeleton" style="height:96px"></div><div class="skeleton" style="height:96px"></div>` : examples()}</div>`;
+  const input = $app.querySelector("#fq");
+  const sug = $app.querySelector("#sug");
+  $app.querySelector("#find").addEventListener("submit", (e) => { e.preventDefault(); sug.hidden = true; nav(`#/buscar?q=${encodeURIComponent(input.value)}`); });
+  input.addEventListener("input", () => {
+    clearTimeout(renderFind.t);
+    renderFind.t = setTimeout(async () => {
+      const items = input.value.trim().length >= 2 ? await api(`/api/suggest?q=${encodeURIComponent(input.value)}`).catch(() => []) : [];
+      sug.hidden = !items.length;
+      sug.innerHTML = items.map((it) => `<button type="button" class="sug" role="option" data-type="${it.type}" data-id="${esc(it.id)}" data-label="${esc(it.label)}">
+        ${ICON(it.type === "category" ? (CAT_ICON[it.id] || I.search) : I.search, 16)}<span>${esc(it.label)}</span>${it.type === "category" ? '<em>categoría</em>' : ""}</button>`).join("");
+      sug.querySelectorAll(".sug").forEach((b) => b.addEventListener("click", () => {
+        sug.hidden = true;
+        if (b.dataset.type === "product") nav(`#/p/${b.dataset.id}`);
+        else nav(`#/buscar?q=${encodeURIComponent(b.dataset.label)}`);
+      }));
+    }, 180);
+  });
+  bindExamples();
+  if (!q) { input.focus(); return; }
+  try {
+    const r = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    const box = $app.querySelector("#results");
+    if (!box) return;
+    const head = `<div class="found">
+        ${r.did_you_mean ? `<p class="dym">¿Quisiste decir <a href="#/buscar?q=${encodeURIComponent(r.did_you_mean)}">${esc(r.did_you_mean)}</a>?</p>` : ""}
+        <div class="chips">${r.category_label ? `<span class="chip static">En ${esc(r.category_label)}</span>` : ""}
+          ${r.filters.map((f) => `<span class="chip static">${esc(f.label)}</span>`).join("")}</div>
+        <span class="label">${r.total} resultado${r.total === 1 ? "" : "s"}</span></div>`;
+    box.innerHTML = r.results.length
+      ? head + `<div class="results">${r.results.map((x) => resultRow(x)).join("")}</div>`
+        + (r.category ? `<button class="btn btn-primary" id="pulse-these" style="margin-top:4px">${PULSE.replace("<svg", '<svg width="18" height="18"')}Echar un pulso con estos</button>` : "")
+      : `<div class="empty"><h2 style="margin:0">No encontramos nada</h2><p class="lead">Prueba con otras palabras o con un ejemplo:</p>${examples()}</div>`;
+    bindExamples();
+    $app.querySelector("#pulse-these")?.addEventListener("click", () => {
+      selectCategory(r.category);
+      const maxF = r.filters.find((f) => f.key === "max_price");
+      if (maxF) state.form.budget = Number(maxF.label.replace(/\D/g, ""));
+      state.form.query = q;
+      start();
+    });
+  } catch (e) { toast(e.message); }
+}
+
+function examples() {
+  return `<div class="examples"><span class="label">Prueba con</span><div class="chips">${EXAMPLES.map((e) =>
+    `<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join("")}</div></div>`;
+}
+function bindExamples() {
+  $app.querySelectorAll("[data-ex]").forEach((b) => b.addEventListener("click", () => nav(`#/buscar?q=${encodeURIComponent(b.dataset.ex)}`)));
+}
+
+// ---------- Ofertas y cupones ----------
+async function renderDeals(tab = "chollos", group = "") {
+  withTabbar("ofertas");
+  const groups = [["", "Todo"], ...state.groups.map((g) => [g.id, g.label])];
+  $app.innerHTML = `<header class="page-head"><h1>Ofertas</h1><p class="lead">Chollos medidos contra el precio de siempre y cupones que funcionan.</p></header>
+    <div class="tabs" role="tablist">
+      <button role="tab" class="tab" data-tab="chollos" aria-selected="${tab === "chollos"}">Chollos</button>
+      <button role="tab" class="tab" data-tab="cupones" aria-selected="${tab === "cupones"}">Cupones</button>
+    </div>
+    <div class="chips">${groups.map(([id, l]) => `<button class="chip" data-g="${id}" aria-pressed="${id === group}">${esc(l)}</button>`).join("")}</div>
+    <div id="list"><div class="skeleton" style="height:96px"></div><div class="skeleton" style="height:96px"></div></div>`;
+  $app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => nav(`#/ofertas?tab=${b.dataset.tab}&g=${group}`)));
+  $app.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => nav(`#/ofertas?tab=${tab}&g=${b.dataset.g}`)));
+  const list = $app.querySelector("#list");
+  try {
+    if (tab === "chollos") {
+      const ds = await api(`/api/deals${group ? `?group=${group}` : ""}`);
+      list.innerHTML = ds.length ? `<div class="results">${ds.map((d) => resultRow(d,
+        `<span class="tag good">−${Math.round(d.real_discount * 100)} % de lo habitual</span>`
+        + d.badges.filter((b) => b !== "Con cupón" && b !== "Ojo: precio tachado inflado").map((b) => `<span class="tag">${esc(b)}</span>`).join(""))).join("")}</div>`
+        : `<div class="empty"><p class="lead">Ahora mismo no hay chollos reales en esta sección.</p></div>`;
+    } else {
+      const cats = group ? state.categories.filter((c) => c.group === group).map((c) => c.id) : null;
+      let cs = await api("/api/coupons");
+      if (cats) cs = cs.filter((c) => c.applies_to === "Toda la tienda" || cats.some((id) => c.applies_to.includes(catById(id).label)));
+      list.innerHTML = cs.length ? `<div class="coupon-list">${cs.map(couponCard).join("")}</div>`
+        : `<div class="empty"><p class="lead">No hay cupones vigentes en esta sección.</p></div>`;
+      bindCouponCards();
+    }
+  } catch (e) { toast(e.message); }
+}
+
+function couponCard(c) {
+  const pct = Math.round(c.confidence * 100);
+  const exp = c.expires_in == null ? "Sin caducidad" : c.expires_in === 0 ? "Caduca hoy" : `Caduca en ${c.expires_in} día${c.expires_in === 1 ? "" : "s"}`;
+  return `<article class="ccard" data-cid="${esc(c.id)}">
+    <div class="ccard-top">
+      <div class="coupon big"><span class="off">${esc(c.label)}</span><span class="when">${esc(c.store)}</span></div>
+      <div class="ccard-info">
+        <button class="code" data-code="${esc(c.code)}" aria-label="Copiar código ${esc(c.code)}">${esc(c.code)} ${ICON("M8 8h12v12H8zM4 16V4h12", 14)}</button>
+        <span class="fine" style="text-align:left">${esc(c.applies_to)} · ${esc(exp)}</span>
+        <span class="fine" style="text-align:left">${esc(c.conditions)}</span>
+      </div>
+    </div>
+    <div class="rel"><div class="relbar"><span style="width:${pct}%"></span></div><span class="rel-text">${esc(c.reliability)}</span></div>
+    ${c.best_example ? `<a class="best-use" href="#/p/${esc(c.best_example.id)}">Mejor uso: ${esc(c.best_example.name)} · ahorras ${esc(c.best_example.saving)}</a>` : ""}
+    <div class="two"><button class="btn" data-report="1">Me funcionó</button><button class="btn" data-report="0">No funcionó</button></div>
+  </article>`;
+}
+
+function bindCouponCards() {
+  bindCommon();
+  $app.querySelectorAll(".ccard").forEach((card) => card.querySelectorAll("[data-report]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await api(`/api/coupons/${card.dataset.cid}/report`, { worked: b.dataset.report === "1" });
+      card.querySelector(".relbar span").style.width = `${Math.round(r.confidence * 100)}%`;
+      card.querySelector(".rel-text").textContent = r.reliability;
+      card.querySelectorAll("[data-report]").forEach((x) => (x.disabled = true));
+      toast("Gracias: tu aviso ayuda a todos");
+    } catch (e) { toast(e.message); }
+  })));
+}
+
+// ---------- Ficha de producto ----------
+async function renderProduct(id) {
+  withTabbar("buscar");
+  $app.innerHTML = `<div class="skeleton" style="height:220px"></div><div class="skeleton" style="height:300px"></div>`;
+  let p;
+  try { p = await api(`/api/products/${encodeURIComponent(id)}`); }
+  catch (e) { $app.innerHTML = `<div class="empty"><h1 style="font-size:24px">${esc(e.message)}</h1><a class="btn btn-primary" href="#/buscar">Volver a buscar</a></div>`; return; }
+  const b = p.best;
+  const warn = p.offers.find((o) => o.insight.misleading);
+  $app.innerHTML = `
+    <header class="top"><button class="icon-btn" id="back" aria-label="Volver">${ICON(I.back)}</button>
+      <span class="pill">${esc(p.category_label)}</span></header>
+    <section class="hero">
+      <img class="thumb" src="${esc(p.image)}" alt="${esc(p.name)}">
+      <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+        <span class="result-cat">${esc(p.brand)} · ${p.year}${p.condition === "refurbished" ? " · Reacondicionado" : ""}</span>
+        <h1 style="font-size:24px">${esc(p.name)}</h1>${stars(p.rating)}
+      </div>
+    </section>
+    <section class="verdict-box">
+      <div class="row" style="align-items:flex-end">
+        <div style="display:flex;flex-direction:column;gap:4px"><span class="label" style="color:var(--ink-3)">Mejor precio final</span>
+          <span class="price" style="font-size:38px">${esc(b.final)}</span>
+          <span class="fine" style="text-align:left">en ${esc(b.store.name)}${b.best_coupon ? ` con el cupón ${esc(b.best_coupon.code)}` : ""}</span></div>
+        <span class="verdict-pill ${b.insight.verdict}">${esc(b.insight.verdict_text)}</span>
+      </div>
+      <span class="note ${b.insight.tone}">${esc(b.insight.label)} · habitual ${esc(b.insight.median)}</span>
+      ${historyChart({ history: b.history })}
+      ${warn ? `<p class="alert-warn">${ICON("M12 3l10 18H2zM12 10v5M12 18h.01", 16)}<span>${esc(warn.store.name)}: ${esc(warn.insight.warning)}</span></p>` : ""}
+      <a class="btn btn-primary btn-xl" href="${b.buy_url}" target="_blank" rel="noopener">Comprar en ${esc(b.store.name)} · ${esc(b.final)}</a>
+      <div class="two"><button class="btn" id="pulse-seed">${PULSE.replace("<svg", '<svg width="18" height="18"')}Echar un pulso</button>
+        <button class="btn" id="alert">Avísame si baja</button></div>
+    </section>
+    <section class="block"><h2>Dónde comprarlo</h2>
+      <div class="stores">${p.offers.map((o, i) => `<div class="store-row ${i === 0 ? "best" : ""}">
+        <div class="store-main"><span class="store-name">${ICON(I.shield, 14)} ${esc(o.store.name)}${i === 0 ? '<em>Mejor opción</em>' : ""}</span>
+          <span class="fine" style="text-align:left">Precio ${esc(o.price)} · envío ${esc(o.shipping)} · llega en ${o.store.shipping_days} día${o.store.shipping_days === 1 ? "" : "s"} · devolución ${o.store.return_days} días</span>
+          ${o.best_coupon ? `<button class="tag cup" data-code="${esc(o.best_coupon.code)}">${esc(o.best_coupon.label)} con ${esc(o.best_coupon.code)}</button>` : ""}
+          ${o.list_price ? `<span class="fine" style="text-align:left">Precio tachado que anuncian: <s>${esc(o.list_price)}</s>${o.insight.misleading ? ' <b style="color:var(--warn)">(inflado)</b>' : ""}</span>` : ""}
+        </div>
+        <div class="store-buy"><span class="price" style="font-size:20px">${esc(o.final)}</span>
+          <a class="btn ${i === 0 ? "btn-primary" : ""}" href="${o.buy_url}" target="_blank" rel="noopener">Comprar</a></div>
+      </div>`).join("")}</div>
+      ${p.hidden_offers ? `<p class="fine" style="text-align:left">${ICON(I.shield, 13)} Hemos ocultado ${p.hidden_offers} oferta${p.hidden_offers > 1 ? "s" : ""} de tiendas sin verificar, aunque fueran más baratas.</p>` : ""}
+    </section>
+    <section class="block"><h2>Ventajas e inconvenientes</h2>${prosCons(p, 3, 2)}<p class="fine" style="text-align:left">Comparado con el resto de ${esc(p.category_label.toLowerCase())} del catálogo.</p></section>
+    ${(() => { const all = p.offers.flatMap((o) => o.coupons.map((c) => ({ ...c, store: o.store.name }))); return all.length ? `<section class="block"><h2>Cupones para este producto</h2>
+      <div class="coupon-row">${all.map((c) => `<button class="coupon" data-code="${esc(c.code)}"><span class="off">${esc(c.label)}</span>
+        <span class="fin">Queda <b>${esc(c.final)}</b></span><span class="when">${esc(c.store)} · ${esc(c.code)}</span>
+        <span class="when">${esc(c.reliability)}</span></button>`).join("")}</div></section>` : ""; })()}
+    <section class="block"><h2>Ficha técnica</h2><dl class="specs">${Object.entries(p.specs).map(([k, v]) =>
+      `<div><dt>${esc(SPEC_LABELS[k] || k)}</dt><dd>${esc(specValue(v))}</dd></div>`).join("")}
+      ${p.sizes.length ? `<div><dt>Tallas</dt><dd>${esc(p.sizes.join(", "))}</dd></div>` : ""}</dl></section>
+    ${p.alternatives.length ? `<section class="block"><h2>También podrías mirar</h2><div class="results">${p.alternatives.map((a) =>
+      resultRow(a, `<span class="tag">${esc(a.why)}</span>`)).join("")}</div></section>` : ""}`;
+  bindCommon();
+  $app.querySelector("#back").addEventListener("click", () => (history.length > 1 ? history.back() : nav("#/buscar")));
+  $app.querySelector("#pulse-seed").addEventListener("click", () => {
+    selectCategory(p.category);
+    state.form.budget = Math.max(state.form.budget, Math.ceil(b.final_value * 1.25 / 10) * 10);
+    state.form.query = "";
+    start(p.id);
+  });
+  $app.querySelector("#alert").addEventListener("click", async () => {
+    const target = Math.floor(b.final_value * 0.9);
+    try { await api("/api/alerts", { offer_id: b.offer_id, target_price: target }); toast(`Te avisaremos si baja de ${eur(target)}`); }
+    catch (e) { toast(e.message); }
+  });
+  window.scrollTo(0, 0);
+}
+
+// ---------- Rutas ----------
 async function route() {
-  const m = location.hash.match(/^#\/s\/([a-z0-9]+)/);
-  if (m) {
-    try { return show(await api(`/api/sessions/${m[1]}`)); }
+  const [path, qs] = location.hash.replace(/^#/, "").split("?");
+  const params = new URLSearchParams(qs || "");
+  const parts = (path || "/").split("/").filter(Boolean);
+  if (parts[0] === "s" && parts[1]) {
+    withTabbar("pulso");
+    if (state.session?.id === parts[1]) return show(state.session);
+    try { return show(await api(`/api/sessions/${parts[1]}`)); }
     catch { toast("Ese pulso ya no existe"); }
   }
+  if (parts[0] === "buscar") return renderFind(params.get("q") || "");
+  if (parts[0] === "ofertas") return renderDeals(params.get("tab") || "chollos", params.get("g") || "");
+  if (parts[0] === "p" && parts[1]) return renderProduct(decodeURIComponent(parts[1]));
+  withTabbar("pulso");
   renderSearch();
 }
 
-window.addEventListener("popstate", route);
+window.addEventListener("hashchange", route);
 (async () => {
   try {
     const data = await api("/api/categories");
