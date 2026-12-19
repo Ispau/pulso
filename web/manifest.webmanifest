@@ -1,0 +1,14 @@
+{
+  "name": "Pulso · Elige mejor, paga menos",
+  "short_name": "Pulso",
+  "description": "Enfrenta productos cara a cara y descubre cuál comprar, dónde y con qué cupón.",
+  "lang": "es",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E0F13",
+  "theme_color": "#0E0F13",
+  "icons": [
+    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/static/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

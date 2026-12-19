@@ -55,7 +55,7 @@ input[type=range] { width: 100%; accent-color: var(--lime); margin: 0; height: 2
 /* Comparación */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .icon-btn { width: 44px; height: 44px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
-.pill { font-size: 11px; font-weight: 600; padding: 7px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill { font-size: 11px; font-weight: 600; padding: 7px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .segs { flex: 1; display: flex; gap: 4px; }
 .seg { flex: 1; height: 5px; border-radius: 999px; background: var(--line); }
@@ -93,12 +93,12 @@ input[type=range] { width: 100%; accent-color: var(--lime); margin: 0; height: 2
 .actions { margin-top: auto; display: flex; gap: 6px; padding-top: 4px; }
 .actions .btn { min-height: 46px; }
 .actions .btn:first-child { flex: 1; }
-.coupons { width: 108px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+.coupons { width: 118px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
 .coupons-title { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); padding: 5px 0; }
 .coupon { text-align: left; border-radius: 16px; background: var(--cup-bg); border: 1px dashed var(--cup-line); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; color: var(--ink); }
 .coupon:hover { border-style: solid; }
 .coupon .off { font-family: var(--display); font-size: 16px; font-weight: 700; color: var(--cup-ink); }
-.coupon .fin { font-size: 11px; } .coupon .when { font-size: 10px; color: var(--cup-dim); }
+.coupon .fin { font-size: 11px; white-space: nowrap; } .coupon .when { font-size: 10px; color: var(--cup-dim); }
 .no-coupons { font-size: 11px; color: var(--ink-3); line-height: 1.35; }
 .nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; }
 .round-btn { width: 52px; height: 52px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); display: flex; align-items: center; justify-content: center; }
@@ -129,4 +129,27 @@ input[type=range] { width: 100%; accent-color: var(--lime); margin: 0; height: 2
 @media (min-width: 700px) {
   body { background: radial-gradient(1200px 600px at 50% -10%, #1a1d12 0%, var(--bg) 60%); }
   .app { padding-top: 32px; }
+}
+
+/* Secciones, tallas, detección y gráficos */
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.tab { flex: 1; min-height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.tab[aria-selected="true"] { background: var(--card-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+.hint { min-height: 16px; font-size: 12px; color: var(--ink-3); padding-left: 4px; }
+.hint b { color: var(--lime); }
+.chip.size { min-width: 52px; }
+.mini { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--ink-3); }
+.spark { display: block; overflow: visible; }
+.history { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 18px; background: var(--bg); }
+.history .spark { width: 100%; height: 80px; }
+.legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+.legend i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+.sizes-line { font-size: 11px; color: var(--ink-2); }
+.sizes-line b { color: var(--ink); }
+.demo-banner { font-size: 11px; color: var(--ink-3); text-align: center; padding: 6px 10px; border: 1px dashed var(--line-2); border-radius: 10px; }
+@media (max-width: 370px) {
+  .card { flex-direction: column; }
+  .coupons { width: auto; flex-direction: row; flex-wrap: wrap; }
+  .coupons-title { width: 100%; padding: 0; }
+  .coupon { flex: 1; min-width: 96px; }
 }

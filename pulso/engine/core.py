@@ -44,10 +44,29 @@ class SearchParams:
     priorities: list[str] = field(default_factory=list)
     include_refurbished: bool = True
     include_previous: bool = True
+    size: str | None = None
 
 
 def _norm(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(ch) != "Mn")
+
+
+STOPWORDS = {"que", "para", "con", "sin", "una", "uno", "unos", "unas", "los", "las", "del", "por", "muy",
+             "quiero", "busco", "necesito", "mejor", "barato", "barata", "buen", "buena", "algo", "mas", "menos"}
+
+
+def query_tokens(query: str, category: str) -> list[str]:
+    """Palabras útiles de la búsqueda (sin relleno). Las que no aparecen en ningún producto
+    restan lo mismo a todos, así que no alteran el orden."""
+    return [t for t in _norm(query).split() if len(t) > 2 and t not in STOPWORDS]
+
+
+def _match(product: Product, tokens: list[str]) -> float:
+    """Cuánto encaja el producto con lo que escribió el usuario (nombre, marca y ventajas)."""
+    if not tokens:
+        return 0.0
+    hay = _norm(f"{product.name} {product.brand}")
+    return sum(1 for t in tokens if t in hay) / len(tokens)
 
 
 def _best_offer(repo: Repository, product: Product, today: date):
@@ -88,11 +107,10 @@ def build_candidates(repo: Repository, params: SearchParams, today: date) -> lis
                 newest[p.family] = max(newest.get(p.family, 0), p.model_year)
         products = [p for p in products if not p.family or p.model_year >= newest[p.family]]
 
-    tokens = [t for t in _norm(params.query).split() if len(t) > 2]
-    if tokens:
-        hits = [p for p in products if any(t in _norm(f"{p.name} {p.brand}") for t in tokens)]
-        if len(hits) >= 2:        # si la búsqueda es demasiado concreta, no vaciamos el pulso
-            products = hits
+    if params.size and CATEGORIES[cat].get("sizes"):
+        products = [p for p in products if params.size in p.sizes]
+
+    tokens = query_tokens(params.query, cat)
 
     cands: list[Candidate] = []
     for p in products:
@@ -119,13 +137,21 @@ def build_candidates(repo: Repository, params: SearchParams, today: date) -> lis
             "newness": _rank01(years, c.product.model_year),
             "brand": repo.brand_tier.get(c.product.brand, 0.5),
             "condition": 1.0 if c.product.condition == "new" else 0.0,
+            "returns": min(1.0, c.store.return_days / 30),
+            "match": _match(c.product, tokens),
         }
         for i, m in enumerate(metas[:4], start=1):
             vals = [float(x.product.specs[m.key]) for x in cands if m.key in x.product.specs]
             v = c.product.specs.get(m.key)
             f[f"spec_{i}"] = 0.5 if v is None or not vals else _rank01(vals, float(v), m.higher_is_better)
         c.features = f
-        c.pros, c.cons = pros_and_cons(c.product, [x.product for x in cands], c.final, finals)
+    top = max(c.features["match"] for c in cands)
+    if top > 0:
+        for c in cands:
+            c.features["match"] /= top
+    for c in cands:
+        c.pros, c.cons = pros_and_cons(c.product, [x.product for x in cands], c.final, finals,
+                                       c.store.return_days)
     return cands
 
 
@@ -137,6 +163,8 @@ def boosted_features(category: str, priorities: list[str]) -> set[str]:
             out |= {"value", "quality"}
         elif pr == "Marca conocida":
             out.add("brand")
+        elif pr == "Devolución fácil":
+            out.add("returns")
         for i, m in enumerate(metas[:4], start=1):
             if m.priority == pr:
                 out.add(f"spec_{i}")

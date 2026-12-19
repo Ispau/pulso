@@ -57,3 +57,15 @@ def test_image_and_alert(client):
     r = client.get("/api/images/kora-air.svg")
     assert r.status_code == 200 and r.text.startswith("<svg")
     assert client.post("/api/alerts", json={"offer_id": "kora-air@tienda-a", "target_price": 40}).status_code in (200, 404)
+
+
+def test_categories_detect_and_history(client):
+    data = client.get("/api/categories").json()
+    assert {g["id"] for g in data["groups"]} == {"tecnologia", "hogar", "moda"}
+    assert any(c["sizes"] for c in data["categories"])
+    assert client.get("/api/detect", params={"q": "freidora de aire"}).json()["category"] == "freidoras"
+    s = client.post("/api/sessions", json={"category": "chaquetas", "budget": 300, "size": "M",
+                                           "priorities": ["Abrigo", "Devolución fácil"]}).json()
+    assert s["champion"]["history"] and "M" in s["champion"]["sizes"]
+    assert s["params"]["size"] == "M"
+    assert client.get("/manifest.webmanifest").status_code == 200

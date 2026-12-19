@@ -15,7 +15,7 @@ def _rank(value: float, peers: list[float], higher_is_better: bool) -> float:
 
 
 def pros_and_cons(product: Product, peers: list[Product], final_price: float,
-                  peer_prices: list[float]) -> tuple[list[str], list[str]]:
+                  peer_prices: list[float], return_days: int = 14) -> tuple[list[str], list[str]]:
     metas = CATEGORIES[product.category]["specs"]
     scored: list[tuple[float, str, bool]] = []   # (fuerza, texto, es_ventaja)
 
@@ -46,6 +46,17 @@ def pros_and_cons(product: Product, peers: list[Product], final_price: float,
     if product.condition == "refurbished":
         scored.append((0.65, "Reacondicionado: revisa la garantía", False))
         scored.append((0.6, "Gama alta a precio menor", True))
+    if CATEGORIES[product.category]["group"] == "moda":
+        if product.fit == "small":
+            scored.append((0.9, "Talla pequeña: pide una más", False))
+        elif product.fit == "large":
+            scored.append((0.9, "Talla grande: pide una menos", False))
+        elif product.fit == "true":
+            scored.append((0.5, "Talla fiel", True))
+        if return_days >= 30:
+            scored.append((0.75, f"Devolución gratis en {return_days} días", True))
+        elif return_days < 15:
+            scored.append((0.6, f"Solo {return_days} días para devolver", False))
     newest = max((p.model_year for p in peers), default=product.model_year)
     if product.model_year < newest:
         scored.append((0.55, f"Modelo de {product.model_year}", False))

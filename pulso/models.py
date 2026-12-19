@@ -21,6 +21,7 @@ class Store:
     verified: bool          # solo se muestran tiendas verificadas
     trust: float            # 0..1, reputación (reseñas, devoluciones, antigüedad)
     shipping_days: int = 2
+    return_days: int = 14       # días para devolver gratis
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,8 @@ class Product:
     specs: dict[str, float | int | bool]
     image_url: str | None = None
     family: str | None = None   # agrupa generaciones del mismo modelo
+    sizes: tuple[str, ...] = ()   # tallas disponibles (moda)
+    fit: str | None = None        # true | small | large: cómo talla según opiniones
 
 
 @dataclass

@@ -14,7 +14,9 @@ def _by_id(cands: list[Candidate]) -> dict[str, Candidate]:
 
 
 def new_state(cands: list[Candidate], params: SearchParams, global_w: dict | None) -> dict:
-    w0 = pref.initial_weights(global_w, boosted_features(params.category, params.priorities))
+    from .core import query_tokens
+    w0 = pref.initial_weights(global_w, boosted_features(params.category, params.priorities),
+                              bool(query_tokens(params.query, params.category)))
     state = {
         "params": asdict(params),
         "initial_weights": w0,

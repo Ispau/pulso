@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import math
 
-FEATURES = ["value", "quality", "deal", "trust", "newness", "brand", "condition",
+FEATURES = ["value", "quality", "deal", "trust", "newness", "brand", "condition", "returns", "match",
             "spec_1", "spec_2", "spec_3", "spec_4"]
 
 BASE_WEIGHTS = {
     "value": 1.2, "quality": 1.2, "deal": 0.6, "trust": 0.5, "newness": 0.3,
-    "brand": 0.2, "condition": 0.3, "spec_1": 0.4, "spec_2": 0.4, "spec_3": 0.4, "spec_4": 0.4,
+    "brand": 0.2, "condition": 0.3, "returns": 0.15, "match": 0.0, "spec_1": 0.4, "spec_2": 0.4, "spec_3": 0.4, "spec_4": 0.4,
 }
 
 PRIORITY_BOOST = 1.0
@@ -46,7 +46,11 @@ def update(weights: dict[str, float], winner: dict[str, float], loser: dict[str,
     return new
 
 
-def initial_weights(global_weights: dict[str, float] | None, boosted_features: set[str]) -> dict[str, float]:
+QUERY_MATCH_WEIGHT = 1.5
+
+
+def initial_weights(global_weights: dict[str, float] | None, boosted_features: set[str],
+                    has_query: bool = False) -> dict[str, float]:
     w = dict(BASE_WEIGHTS)
     if global_weights:
         # Mezcla: 70 % base + 30 % comunidad, para no encasillar a nadie.
@@ -54,4 +58,5 @@ def initial_weights(global_weights: dict[str, float] | None, boosted_features: s
             w[k] = 0.7 * w[k] + 0.3 * global_weights.get(k, w[k])
     for k in boosted_features:
         w[k] = w.get(k, 0.0) + PRIORITY_BOOST
+    w["match"] = QUERY_MATCH_WEIGHT if has_query else 0.0
     return w

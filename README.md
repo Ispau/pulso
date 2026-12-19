@@ -4,6 +4,20 @@
 
 En lugar de una lista infinita de resultados, Pulso te enseña dos opciones: la que recomienda el motor y una alternativa. Te quedas con una y el motor aprende de tu elección. Tras unas pocas rondas tienes un ganador, con su precio final, sus cupones y un veredicto sobre si es buen momento para comprar.
 
+## Qué puedes buscar
+
+| Sección | Categorías |
+|---|---|
+| Tecnología | Auriculares, móviles, portátiles, televisores, relojes, tablets y cámaras |
+| Hogar | Aspiradores, cafeteras, freidoras de aire y lavadoras |
+| Moda | Zapatillas y chaquetas, con selector de talla, aviso de cómo talla cada modelo y días de devolución |
+
+Escribe lo que buscas con tus palabras ("una cafetera con espumador", "tele OLED para jugar") y Pulso detecta la categoría y da prioridad a los productos que encajan con tu texto.
+
+Cada tarjeta muestra la imagen del producto, el precio final con el mejor cupón fiable, las estrellas, una ventaja y un inconveniente, un mini gráfico del precio de los últimos seis meses y los cupones en cápsulas (al tocar una se copia el código). El ganador incluye el gráfico grande del historial, tres ventajas y dos inconvenientes.
+
+La web se puede **instalar como app** en el móvil (manifiesto y service worker incluidos).
+
 > Esta versión funciona con un **catálogo de demostración**: marcas, tiendas y precios ficticios pero realistas. Para usar datos reales, conecta los feeds de tus redes de afiliados (ver [Datos reales](#datos-reales)).
 
 ## Puesta en marcha
@@ -37,7 +51,8 @@ Todo está en `pulso/engine/`. Cada pieza es pequeña y tiene sus tests.
 
 | Módulo | Qué hace |
 |---|---|
-| `core.py` | Reúne los candidatos: la mejor oferta de cada producto en **tiendas verificadas**, dentro del presupuesto, y calcula sus características normalizadas (precio, calidad, chollo, confianza, novedad, marca y especificaciones). |
+| `specs.py` | Define cada categoría: qué especificaciones importan, si es mejor más o menos, cómo se cuentan en las ventajas, prioridades, presupuestos sugeridos, tallas y palabras para detectarla. **Añadir una categoría es añadir una entrada aquí.** |
+| `core.py` | Reúne los candidatos: la mejor oferta de cada producto en **tiendas verificadas**, dentro del presupuesto y de tu talla, y calcula sus características normalizadas (precio, calidad, chollo, confianza, novedad, marca, devoluciones, encaje con tu búsqueda y especificaciones). |
 | `pricing.py` | Analiza el historial de precios: mínimo, mediana, percentil 25 y tendencia de los últimos 30 días. Detecta rebajas cercanas (enero, Prime Day, Black Friday) y da un veredicto: *compra ya*, *precio justo* o *espera*. |
 | `coupons.py` | Aplica los cupones respetando caducidad, gasto mínimo y categoría. Estima su fiabilidad según la tasa de éxito y cuánto hace que alguien lo verificó. Solo los cupones fiables cuentan para el precio final. |
 | `quality.py` | Calcula una media bayesiana de las opiniones, para que un 5,0 con tres reseñas no gane a un 4,6 con tres mil. |
@@ -59,8 +74,9 @@ Cada elección actualiza dos juegos de pesos: los de tu sesión y los de la comu
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `GET` | `/api/categories` | Categorías y prioridades disponibles |
-| `POST` | `/api/sessions` | Empieza un pulso: `{category, query, budget, priorities, include_refurbished, include_previous}` |
+| `GET` | `/api/categories` | Secciones, categorías, prioridades, presupuestos sugeridos y tallas |
+| `GET` | `/api/detect?q=` | Detecta la categoría a partir de un texto libre |
+| `POST` | `/api/sessions` | Empieza un pulso: `{category, query, budget, priorities, include_refurbished, include_previous, size}` |
 | `GET` | `/api/sessions/{id}` | Estado del pulso (sirve para compartirlo) |
 | `POST` | `/api/sessions/{id}/pick` | Elige: `{"outcome": "champion" \| "challenger" \| "skip"}` |
 | `POST` | `/api/sessions/{id}/undo` | Deshace la última elección |

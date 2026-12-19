@@ -96,3 +96,31 @@ def test_session_flow_and_undo_are_consistent():
         st, _ = sess.pick(st, cands, "champion")
         rounds += 1
     assert rounds == st["max_rounds"]
+
+
+def test_category_detection():
+    from pulso.engine.specs import detect_category
+    assert detect_category("Quiero una cafetera con espumador") == "cafeteras"
+    assert detect_category("robot aspirador que friegue") == "aspiradores"
+    assert detect_category("zapatillas de running") == "zapatillas"
+    assert detect_category("una tele OLED grande") == "televisores"
+    assert detect_category("algo bonito") is None
+
+
+def test_fashion_size_filter_and_fit_advice():
+    repo = DemoSource(TODAY).load()
+    cands = build_candidates(repo, SearchParams("zapatillas", budget=300, size="45"), TODAY)
+    assert cands and all("45" in c.product.sizes for c in cands)
+    run = build_candidates(repo, SearchParams("zapatillas", budget=300), TODAY)
+    paso = next(c for c in run if c.id == "paso-run")
+    assert "Talla pequeña: pide una más" in paso.cons
+
+
+def test_all_categories_have_candidates_and_category_coupons():
+    from pulso.engine.specs import CATEGORIES
+    repo = DemoSource(TODAY).load()
+    for cat, meta in CATEGORIES.items():
+        cands = build_candidates(repo, SearchParams(cat, budget=5000), TODAY)
+        assert len(cands) >= 4, cat
+    lav = build_candidates(repo, SearchParams("lavadoras", budget=5000), TODAY)
+    assert any(a.coupon.code == "HOGAR30" for c in lav for a in c.coupons)

@@ -16,7 +16,7 @@ from .engine import preferences as pref
 from .engine import session as sess
 from .engine.core import Candidate, SearchParams, build_candidates
 from .engine.quality import bayesian_stars
-from .engine.specs import CATEGORIES
+from .engine.specs import CATEGORIES, GROUPS, detect_category
 from .images import product_svg
 from .models import Store
 from .sources.base import Repository
@@ -33,6 +33,7 @@ class StartRequest(BaseModel):
     priorities: list[str] = []
     include_refurbished: bool = True
     include_previous: bool = True
+    size: str | None = None
 
 
 class PickRequest(BaseModel):
@@ -48,6 +49,16 @@ class AlertRequest(BaseModel):
 def _euros(v: float) -> str:
     s = f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return (s[:-3] if s.endswith(",00") else s) + " €"
+
+
+def _sample(history, shipping: float = 0.0, step: int = 7) -> list[dict]:
+    """Un punto por semana (y siempre el de hoy), con envío, para dibujar el gráfico de precios."""
+    if not history:
+        return []
+    pts = history[::-1][::step][::-1]
+    if pts[-1] is not history[-1]:
+        pts.append(history[-1])
+    return [{"d": p.day.isoformat(), "p": round(p.price + shipping, 2)} for p in pts]
 
 
 def load_repository(today: date) -> Repository:
@@ -85,7 +96,9 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
             "name": p.name, "brand": p.brand, "condition": p.condition, "year": p.model_year,
             "image": p.image_url or f"/api/images/{p.id}.svg",
             "store": {"name": c.store.name, "verified": c.store.verified, "trust": c.store.trust,
-                      "shipping_days": c.store.shipping_days},
+                      "shipping_days": c.store.shipping_days, "return_days": c.store.return_days},
+            "sizes": list(p.sizes), "fit": p.fit,
+            "history": _sample(o.history, o.shipping),
             "price": _euros(c.base_total), "price_value": c.base_total,
             "final": _euros(c.final), "final_value": c.final, "saving": _euros(c.base_total - c.final),
             "saving_value": round(c.base_total - c.final, 2),
@@ -131,14 +144,23 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
 
     @app.get("/api/categories")
     def categories():
-        return [{"id": k, "label": v["label"], "priorities": v["priorities"]} for k, v in CATEGORIES.items()]
+        return {"demo": os.environ.get("PULSO_DEMO", "1") == "1",
+                "groups": [{"id": g, "label": label} for g, label in GROUPS.items()],
+                "categories": [{"id": k, "label": v["label"], "group": v["group"], "priorities": v["priorities"],
+                                "budget": v["budget"], "presets": v["presets"], "sizes": v.get("sizes", [])}
+                               for k, v in CATEGORIES.items()]}
+
+    @app.get("/api/detect")
+    def detect(q: str = ""):
+        """Adivina la categoría de lo que escribe el usuario (\"quiero una cafetera\" → cafeteras)."""
+        return {"category": detect_category(q)}
 
     @app.post("/api/sessions")
     def start(req: StartRequest):
         if req.category not in CATEGORIES:
             raise HTTPException(400, "Categoría desconocida")
         params = SearchParams(req.category, req.query, req.budget, req.priorities,
-                              req.include_refurbished, req.include_previous)
+                              req.include_refurbished, req.include_previous, req.size)
         cands = build_candidates(repository(), params, day())
         state = sess.new_state(cands, params, app.state.db.global_weights(req.category))
         sid = app.state.db.create_session(state)
@@ -228,6 +250,14 @@ def create_app(repo: Repository | None = None, store: dbmod.Store | None = None,
         @app.get("/", include_in_schema=False)
         def index():
             return FileResponse(WEB_DIR / "index.html")
+
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        def manifest():
+            return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+        @app.get("/sw.js", include_in_schema=False)
+        def service_worker():
+            return FileResponse(WEB_DIR / "sw.js", media_type="text/javascript")
 
     return app
 
